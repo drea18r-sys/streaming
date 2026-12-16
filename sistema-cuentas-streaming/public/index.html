@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Control de Cuentas Streaming — Ventas &amp; Cierres</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- PIN Lock Gate (when PIN is configured) -->
+  <div id="authGate" class="auth-gate" style="display: none;">
+    <form id="authLoginForm" class="auth-card">
+      <div class="brand-icon" style="margin:0 auto 10px;">▶</div>
+      <h2>Control de Cuentas Streaming</h2>
+      <p class="muted">Ingresa tu PIN de acceso para entrar al sistema.</p>
+      <input type="password" id="authPinInput" inputmode="numeric" placeholder="Ingresa tu PIN..." autocomplete="current-password" required />
+      <p id="authErrorMsg" class="auth-error" style="display: none;"></p>
+      <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;">Entrar</button>
+    </form>
+  </div>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-icon" aria-hidden="true">▶</div>
+        <div>
+          <h1>Control de Cuentas Streaming</h1>
+          <p class="brand-sub" id="headerSubtitle">Cargando...</p>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="Vistas principales">
+        <button class="nav-btn active" data-view="sheet">Hoja de Ventas</button>
+        <button class="nav-btn" data-view="dashboard">Resumen y Metas</button>
+        <button class="nav-btn" data-view="people">Clientes y Revendedores</button>
+        <button class="nav-btn" data-view="weeks">Historial de Cierres</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="btn btn-outline" id="btnExportCsv" title="Descargar en formato CSV para abrir en Excel">
+          Exportar Excel
+        </button>
+        <button class="btn btn-outline" id="btnOpenSettings" title="Configurar metas, moneda, socio y plataformas">
+          Configurar
+        </button>
+        <button class="btn btn-close-week" id="btnTriggerCloseWeek">
+          Hacer CIERRE Semanal
+        </button>
+      </div>
+    </header>
+
+    <!-- Persistent Weekly KPI Strip -->
+    <section class="kpi-strip" aria-label="Resumen rápido de la semana">
+      <div class="kpi-strip-card kpi-goal">
+        <div class="kpi-top">
+          <span class="kpi-label" id="stripWeekLabel">Semana Actual</span>
+          <span class="kpi-pill" id="stripGoalBadge">0 / 20 cuentas</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="stripGoalBar" style="width: 0%"></div>
+        </div>
+        <div class="kpi-sub" id="stripGoalSub">Meta semanal: 20 cuentas</div>
+      </div>
+
+      <div class="kpi-strip-card">
+        <span class="kpi-label">Ganancia de la Semana</span>
+        <strong class="kpi-value" id="stripWeekProfit">$0.00</strong>
+        <span class="kpi-sub" id="stripSplitSub">Tu 50%: $0.00 · Socio 50%: $0.00</span>
+      </div>
+
+      <div class="kpi-strip-card">
+        <span class="kpi-label">Renovaciones (Semana)</span>
+        <strong class="kpi-value" id="stripRenewals">0</strong>
+        <span class="kpi-sub" id="stripRenewalsSub">0% de las ventas</span>
+      </div>
+
+      <div class="kpi-strip-card">
+        <span class="kpi-label" id="stripMonthLabel">Total del Mes</span>
+        <strong class="kpi-value" id="stripMonthAccounts">0 cuentas</strong>
+        <span class="kpi-sub" id="stripMonthProfit">$0.00 ganancia neta</span>
+      </div>
+    </section>
+
+    <!-- VIEW 1: HOJA DE VENTAS (EXCEL STYLE) -->
+    <main id="view-sheet" class="view-panel active">
+      <div class="sheet-toolbar">
+        <div class="toolbar-group">
+          <label class="field-inline">
+            <span>Periodo:</span>
+            <select id="sheetPeriodSelect"></select>
+          </label>
+          <label class="field-inline" id="sheetMonthFilterWrap" style="display: none;">
+            <span>Mes:</span>
+            <select id="sheetMonthSelect"></select>
+          </label>
+          <div class="search-box">
+            <input type="search" id="sheetSearchInput" placeholder="Buscar correo, cliente o nota..." />
+          </div>
+        </div>
+
+        <div class="toolbar-group">
+          <span class="excel-tip" title="Puedes escribir CIERRE en cualquier fila nueva para cerrar la semana igual que en Excel">
+            Tip: escribe <strong>CIERRE</strong> en una fila nueva o usa el botón verde para cerrar la semana
+          </span>
+        </div>
+      </div>
+
+      <!-- Empty State Banner / Demo Loader -->
+      <div id="emptyStateBanner" class="empty-banner" style="display: none;">
+        <div>
+          <strong>Tu hoja está lista para empezar.</strong>
+          <span>Agrega tu primera cuenta directamente en cualquier sección de abajo (Netflix, Disney+, Max, etc.) o carga datos de ejemplo para ver cómo funcionan los reportes y cierres.</span>
+        </div>
+        <div class="empty-banner-actions">
+          <button class="btn btn-primary" id="btnLoadDemo">Cargar datos de ejemplo</button>
+        </div>
+      </div>
+
+      <!-- Platform Excel-like Sheet Tabs -->
+      <div class="platform-tabs" id="platformTabs"></div>
+
+      <!-- Spreadsheet Sections Container -->
+      <div id="sheetSectionsContainer" class="sheet-sections"></div>
+    </main>
+
+    <!-- VIEW 2: RESUMEN Y METAS (DASHBOARD) -->
+    <main id="view-dashboard" class="view-panel">
+      <div class="view-header">
+        <div>
+          <h2>Resumen Mensual, Metas y Ganancias 50/50</h2>
+          <p class="muted">Control de ventas mensuales, meta semanal, renovaciones y reparto exacto con tu socio.</p>
+        </div>
+        <div class="toolbar-group">
+          <label class="field-inline">
+            <span>Mes analizado:</span>
+            <select id="dashMonthSelect"></select>
+          </label>
+          <button class="btn btn-outline" id="btnCopyWhatsappMonth">Copiar resumen mes (WhatsApp)</button>
+        </div>
+      </div>
+
+      <div class="cards-grid-4">
+        <div class="stat-card">
+          <span class="stat-title">Cuentas vendidas en el mes</span>
+          <strong class="stat-big" id="dashMonthAccounts">0</strong>
+          <span class="stat-detail" id="dashMonthGoalSub">Meta mensual: 80 · Sugerido: 20/sem</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-title">Ganancia Total del Mes</span>
+          <strong class="stat-big" id="dashMonthProfit">$0.00</strong>
+          <span class="stat-detail" id="dashMonthAvg">Promedio por cuenta: $0.00</span>
+        </div>
+        <div class="stat-card highlight-owner">
+          <span class="stat-title" id="dashOwnerLabel">Tu Parte (50%)</span>
+          <strong class="stat-big" id="dashOwnerShare">$0.00</strong>
+          <span class="stat-detail">Mitad neta del mes</span>
+        </div>
+        <div class="stat-card highlight-partner">
+          <span class="stat-title" id="dashPartnerLabel">Parte de Socio (50%)</span>
+          <strong class="stat-big" id="dashPartnerShare">$0.00</strong>
+          <span class="stat-detail">Mitad neta del mes</span>
+        </div>
+      </div>
+
+      <div class="cards-grid-2">
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Renovaciones vs Ventas Nuevas (Mes)</h3>
+            <span class="badge-soft" id="dashRenewalRateBadge">0% renovación</span>
+          </div>
+          <div class="renewal-grid">
+            <div class="mini-metric">
+              <span class="muted">Cuentas Renovadas</span>
+              <strong id="dashRenewalsCount">0</strong>
+            </div>
+            <div class="mini-metric">
+              <span class="muted">Cuentas Nuevas</span>
+              <strong id="dashNewCount">0</strong>
+            </div>
+            <div class="mini-metric">
+              <span class="muted">Personas únicas que renuevan</span>
+              <strong id="dashUniqueRenewing">0</strong>
+            </div>
+            <div class="mini-metric">
+              <span class="muted">Compradores únicos del mes</span>
+              <strong id="dashUniqueBuyers">0</strong>
+            </div>
+          </div>
+          <div class="stacked-bar-wrap" id="dashRenewalBarWrap">
+            <div class="stacked-bar">
+              <div class="bar-seg bar-renewal" id="dashBarRenewal" style="width: 0%"></div>
+              <div class="bar-seg bar-new" id="dashBarNew" style="width: 0%"></div>
+            </div>
+            <div class="bar-legend">
+              <span><i class="dot dot-renewal"></i> Renovaciones</span>
+              <span><i class="dot dot-new"></i> Nuevas</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Meta Semanal en Curso</h3>
+            <button class="btn btn-sm btn-outline" id="btnQuickEditGoal">Editar meta</button>
+          </div>
+          <div class="goal-box">
+            <div class="goal-numbers">
+              <div>
+                <span class="muted">Vendidas esta semana</span>
+                <strong id="dashWeekSold">0 cuentas</strong>
+              </div>
+              <div>
+                <span class="muted">Tu meta semanal</span>
+                <strong id="dashWeekGoalTarget">20 cuentas</strong>
+              </div>
+              <div>
+                <span class="muted">Faltan</span>
+                <strong id="dashWeekRemaining">20</strong>
+              </div>
+            </div>
+            <div class="progress-track lg">
+              <div class="progress-fill" id="dashWeekGoalBar" style="width: 0%"></div>
+            </div>
+            <p class="muted small-note" id="dashWeekSplitNote"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="cards-grid-2">
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Ventas por Plataforma (Mes)</h3>
+          </div>
+          <div id="dashPlatformsList" class="platform-bars"></div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Historial Mensual</h3>
+          </div>
+          <div class="table-scroll">
+            <table class="simple-table">
+              <thead>
+                <tr>
+                  <th>Mes</th>
+                  <th>Cuentas</th>
+                  <th>Renov.</th>
+                  <th>Ganancia</th>
+                  <th>50% c/u</th>
+                </tr>
+              </thead>
+              <tbody id="dashMonthlyHistoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- VIEW 3: CLIENTES Y REVENDEDORES -->
+    <main id="view-people" class="view-panel">
+      <div class="view-header">
+        <div>
+          <h2>Top Clientes y Revendedores</h2>
+          <p class="muted">Descubre quién compra más cuentas al mes y cuál revendedor vende más.</p>
+        </div>
+        <div class="toolbar-group">
+          <div class="segmented" id="peopleScopeTabs">
+            <button class="seg-btn active" data-scope="month">Este Mes</button>
+            <button class="seg-btn" data-scope="week">Semana Actual</button>
+            <button class="seg-btn" data-scope="all">Histórico Total</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="cards-grid-2">
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Top Clientes (Quienes más compran)</h3>
+            <span class="badge-soft" id="topClientsScopeBadge">Mes</span>
+          </div>
+          <div id="topClientsWinner" class="winner-banner" style="display: none;"></div>
+          <div class="table-scroll">
+            <table class="simple-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Cliente</th>
+                  <th>Cuentas</th>
+                  <th>Renov.</th>
+                  <th>Ganancia</th>
+                  <th>Última</th>
+                </tr>
+              </thead>
+              <tbody id="topClientsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Top Revendedores (Quienes más venden)</h3>
+            <span class="badge-soft" id="topResellersScopeBadge">Mes</span>
+          </div>
+          <div id="topResellersWinner" class="winner-banner reseller" style="display: none;"></div>
+          <div class="table-scroll">
+            <table class="simple-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Revendedor</th>
+                  <th>Cuentas</th>
+                  <th>Renov.</th>
+                  <th>Ganancia</th>
+                  <th>Última</th>
+                </tr>
+              </thead>
+              <tbody id="topResellersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- VIEW 4: HISTORIAL DE CIERRES -->
+    <main id="view-weeks" class="view-panel">
+      <div class="view-header">
+        <div>
+          <h2>Historial de Cierres Semanales</h2>
+          <p class="muted">Cada cierre marca el fin de una semana y el inicio de la siguiente, con el cálculo exacto 50/50.</p>
+        </div>
+        <button class="btn btn-close-week" id="btnCloseWeekFromTab">Hacer CIERRE de Semana Actual</button>
+      </div>
+
+      <div id="weeksCardsContainer" class="weeks-grid"></div>
+    </main>
+  </div>
+
+  <!-- Autocomplete list for buyer names -->
+  <datalist id="buyerSuggestions"></datalist>
+
+  <!-- MODAL: CIERRE SEMANAL -->
+  <div class="modal-backdrop" id="modalCloseWeek" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Confirmar CIERRE Semanal</h3>
+        <button class="modal-close" data-close-modal="modalCloseWeek">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" id="closeModalSubtitle">Al confirmar, esta semana quedará cerrada en el historial y comenzará automáticamente una nueva semana en blanco.</p>
+
+        <div class="close-summary-grid" id="closeModalSummary"></div>
+
+        <label class="form-field">
+          <span>Fecha de cierre</span>
+          <input type="date" id="closeWeekDate" />
+        </label>
+        <label class="form-field">
+          <span>Nota del cierre (opcional)</span>
+          <input type="text" id="closeWeekNote" placeholder="Ej: Liquidado con socio por pago móvil / efectivo" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" id="btnCopyClosingWhatsapp">Copiar resumen WhatsApp</button>
+        <div class="spacer"></div>
+        <button class="btn btn-outline" data-close-modal="modalCloseWeek">Cancelar</button>
+        <button class="btn btn-close-week" id="btnConfirmCloseWeek">Confirmar CIERRE e Iniciar Nueva Semana</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CONFIGURACIÓN -->
+  <div class="modal-backdrop" id="modalSettings" style="display: none;">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>Configuración del Sistema</h3>
+        <button class="modal-close" data-close-modal="modalSettings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid-2">
+          <label class="form-field">
+            <span>Símbolo de Moneda</span>
+            <input type="text" id="setCurrency" placeholder="$" maxlength="8" />
+          </label>
+          <label class="form-field">
+            <span>Meta Semanal (cuentas)</span>
+            <input type="number" id="setWeeklyGoalAccounts" min="1" step="1" />
+          </label>
+          <label class="form-field">
+            <span>Meta Mensual (cuentas)</span>
+            <input type="number" id="setMonthlyGoalAccounts" min="1" step="1" />
+          </label>
+          <label class="form-field">
+            <span>Tu Nombre (50%)</span>
+            <input type="text" id="setOwnerName" placeholder="Yo" />
+          </label>
+          <label class="form-field">
+            <span>Nombre de tu Socio (50%)</span>
+            <input type="text" id="setPartnerName" placeholder="Socio" />
+          </label>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="platforms-manager">
+          <h4>Plataformas (Secciones de tu tabla)</h4>
+          <div class="add-platform-row">
+            <input type="text" id="newPlatformName" placeholder="Ej: Paramount+, Vix, Apple TV..." />
+            <input type="color" id="newPlatformColor" value="#0EA5E9" title="Color de sección" />
+            <button class="btn btn-primary" id="btnAddPlatform">Agregar Plataforma</button>
+          </div>
+          <div id="settingsPlatformsList" class="platforms-chips"></div>
+        </div>
+
+        <hr class="divider" />
+
+        <div id="settingsPinBlock" class="platforms-manager" style="display: none;">
+          <h4>Seguridad en la Nube (PIN de Acceso)</h4>
+          <p class="muted" style="margin-bottom:8px;">Protege tu enlace de Netlify para que solo tú y tu socio puedan ver o editar ventas.</p>
+          <div class="add-platform-row">
+            <input type="password" id="setAccessPin" placeholder="Escribe un PIN (ej. 1234)" autocomplete="new-password" />
+            <button class="btn btn-primary" id="btnSavePin">Guardar PIN</button>
+            <button class="btn btn-outline" id="btnClearPin">Quitar PIN</button>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="danger-zone">
+          <div>
+            <strong>Respaldo completo (JSON)</strong>
+            <p class="muted">Descarga una copia completa de todas tus semanas, plataformas y ventas, o restáurala en otro dispositivo o en Netlify.</p>
+          </div>
+          <div class="toolbar-group">
+            <button class="btn btn-outline" id="btnDownloadBackup">Descargar respaldo JSON</button>
+            <label class="btn btn-outline" style="cursor:pointer;">
+              Restaurar JSON
+              <input type="file" id="importBackupFile" accept=".json,application/json" style="display:none;" />
+            </label>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="danger-zone">
+          <div>
+            <strong>Datos de prueba</strong>
+            <p class="muted">Puedes cargar datos de ejemplo si está vacío, o reiniciar todas las ventas para empezar en limpio.</p>
+          </div>
+          <div class="toolbar-group">
+            <button class="btn btn-outline" id="btnSettingsLoadDemo">Cargar ejemplos</button>
+            <button class="btn btn-danger-outline" id="btnSettingsResetAll">Borrar todas las ventas</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" data-close-modal="modalSettings">Cerrar</button>
+        <button class="btn btn-primary" id="btnSaveSettings">Guardar Cambios</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: DETALLE DE CLIENTE / REVENDEDOR -->
+  <div class="modal-backdrop" id="modalBuyerDetail" style="display: none;">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="buyerDetailTitle">Historial del Cliente</h3>
+        <button class="modal-close" data-close-modal="modalBuyerDetail">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="buyerDetailStats" class="close-summary-grid"></div>
+        <div class="table-scroll" style="max-height: 360px;">
+          <table class="simple-table">
+            <thead>
+              <tr>
+                <th>Semana</th>
+                <th>Fecha</th>
+                <th>Plataforma</th>
+                <th>Correo / Cuenta</th>
+                <th>Operación</th>
+                <th>Ganancia</th>
+                <th>Notas</th>
+              </tr>
+            </thead>
+            <tbody id="buyerDetailBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" data-close-modal="modalBuyerDetail">Listo</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
