@@ -4,11 +4,12 @@ const state = {
   weeks: [],
   sales: [],
   dashboard: null,
-  selectedPlatformTab: "all", // "all" or platform id
-  sheetPeriod: "open", // "open" | "all" | "month" | "week:<id>"
+  selectedPlatformTab: "all",
+  sheetPeriod: "open",
   selectedMonth: new Date().toISOString().slice(0, 7),
   searchQuery: "",
-  peopleScope: "month", // "month" | "week" | "all"
+  showEmptyPlatforms: false,
+  peopleScope: "month",
   auth: {
     protected: false,
     authorized: true,
@@ -126,6 +127,7 @@ function renderAll() {
   renderTopAndStrip();
   renderBuyerAutocomplete();
   renderSheetControls();
+  renderQuickBar();
   renderPlatformTabs();
   renderSheetSections();
   renderDashboard();
@@ -140,23 +142,23 @@ function renderTopAndStrip() {
   const ws = d.week_summary;
   const ms = d.month_summary;
 
-  $("#headerSubtitle").textContent = `${d.open_week.label} (Abierta desde ${d.open_week.start_date}) · Reparto 50% ${s.owner_name} / 50% ${s.partner_name}`;
+  $("#headerSubtitle").textContent = `${d.open_week.label} · Reparto 50% ${s.owner_name} / 50% ${s.partner_name}`;
 
-  $("#stripWeekLabel").textContent = `${d.open_week.label} (Meta semanal)`;
-  $("#stripGoalBadge").textContent = `${ws.total_accounts} / ${ws.weekly_goal_accounts} cuentas (${ws.goal_progress_pct}%)`;
+  $("#stripWeekLabel").textContent = `${d.open_week.label} · Meta semanal`;
+  $("#stripGoalBadge").textContent = `${ws.total_accounts} / ${ws.weekly_goal_accounts} (${ws.goal_progress_pct}%)`;
   $("#stripGoalBar").style.width = `${Math.min(100, ws.goal_progress_pct)}%`;
   $("#stripGoalSub").textContent =
     ws.accounts_remaining > 0
-      ? `Faltan ${ws.accounts_remaining} cuentas para cumplir la meta semanal`
-      : `¡Meta semanal cumplida! (+${ws.total_accounts - ws.weekly_goal_accounts} extra)`;
+      ? `Faltan ${ws.accounts_remaining} cuentas para la meta`
+      : `Meta cumplida (+${ws.total_accounts - ws.weekly_goal_accounts} extra)`;
 
   $("#stripWeekProfit").textContent = fmtMoney(ws.total_profit);
-  $("#stripSplitSub").textContent = `${s.owner_name} 50%: ${fmtMoney(ws.owner_share)} · ${s.partner_name} 50%: ${fmtMoney(ws.partner_share)}`;
+  $("#stripSplitSub").textContent = `${s.owner_name}: ${fmtMoney(ws.owner_share)} · ${s.partner_name}: ${fmtMoney(ws.partner_share)}`;
 
   $("#stripRenewals").textContent = `${ws.renewals_count} (${ws.unique_renewing_people} pers.)`;
-  $("#stripRenewalsSub").textContent = `${ws.renewal_rate}% de las ventas de la semana`;
+  $("#stripRenewalsSub").textContent = `${ws.renewal_rate}% de las ventas`;
 
-  $("#stripMonthLabel").textContent = `Total ${fmtMonthLabel(d.target_month)}`;
+  $("#stripMonthLabel").textContent = fmtMonthLabel(d.target_month);
   $("#stripMonthAccounts").textContent = `${ms.total_accounts} cuentas`;
   $("#stripMonthProfit").textContent = `${fmtMoney(ms.total_profit)} (${fmtMoney(ms.owner_share)} c/u)`;
 }
@@ -175,12 +177,12 @@ function renderSheetControls() {
   const closedWeeks = state.weeks.filter((w) => w.status === "closed");
 
   const options = [
-    `<option value="open">Semana Actual: ${esc(openWeek?.label || "Abierta")}</option>`,
-    `<option value="all">Histórico completo (con líneas de CIERRE)</option>`,
-    `<option value="month">Mes completo (${esc(fmtMonthLabel(state.selectedMonth))})</option>`,
+    `<option value="open">Semana Actual · ${esc(openWeek?.label || "Abierta")}</option>`,
+    `<option value="all">Histórico completo (con cierres)</option>`,
+    `<option value="month">Mes · ${esc(fmtMonthLabel(state.selectedMonth))}</option>`,
     ...closedWeeks.map(
       (w) =>
-        `<option value="week:${w.id}">Cerrada: ${esc(w.label)} (${w.total_accounts} cuentas · ${fmtMoney(w.total_profit)})</option>`
+        `<option value="week:${w.id}">Cerrada · ${esc(w.label)} (${w.total_accounts} · ${fmtMoney(w.total_profit)})</option>`
     ),
   ];
   periodSel.innerHTML = options.join("");
@@ -201,6 +203,28 @@ function renderSheetControls() {
   $("#emptyStateBanner").style.display = totalEver === 0 ? "flex" : "none";
 }
 
+function renderQuickBar() {
+  const form = $("#globalQuickAddForm");
+  const canAdd = state.sheetPeriod === "open" || state.sheetPeriod.startsWith("week:");
+  form.style.display = canAdd ? "block" : "none";
+
+  const platSel = $("#qbPlatform");
+  const currentVal = platSel.value;
+  platSel.innerHTML = state.platforms
+    .map((p) => `<option value="${p.id}">${esc(p.name)}</option>`)
+    .join("");
+
+  if (state.selectedPlatformTab !== "all") {
+    platSel.value = String(state.selectedPlatformTab);
+  } else if (currentVal && state.platforms.some((p) => String(p.id) === currentVal)) {
+    platSel.value = currentVal;
+  }
+
+  if (!$("#qbDate").value) {
+    $("#qbDate").value = todayISO();
+  }
+}
+
 function renderPlatformTabs() {
   const container = $("#platformTabs");
   const counts = {};
@@ -210,16 +234,19 @@ function renderPlatformTabs() {
 
   const tabs = [
     `<button class="platform-tab ${state.selectedPlatformTab === "all" ? "active" : ""}" data-ptab="all">
-      Todas las Secciones <span class="tab-count">${state.sales.length}</span>
+      Todas <span class="tab-count">${state.sales.length}</span>
     </button>`,
-    ...state.platforms.map(
-      (p) => `<button class="platform-tab ${String(state.selectedPlatformTab) === String(p.id) ? "active" : ""}" data-ptab="${p.id}">
+    ...state.platforms.map((p) => {
+      const count = counts[p.id] || 0;
+      const isSelected = String(state.selectedPlatformTab) === String(p.id);
+      if (!state.showEmptyPlatforms && count === 0 && !isSelected) return "";
+      return `<button class="platform-tab ${isSelected ? "active" : ""}" data-ptab="${p.id}">
         <span class="platform-dot" style="background:${esc(p.color)}"></span>
         ${esc(p.name)}
-        <span class="tab-count">${counts[p.id] || 0}</span>
-      </button>`
-    ),
-    `<button class="platform-tab" id="btnTabAddPlatform">+ Nueva Plataforma</button>`,
+        <span class="tab-count">${count}</span>
+      </button>`;
+    }),
+    `<button class="platform-tab" id="btnTabAddPlatform">+ Plataforma</button>`,
   ];
   container.innerHTML = tabs.join("");
 }
@@ -237,24 +264,39 @@ function renderSheetSections() {
   }
 
   const isOpenWeek = state.sheetPeriod === "open";
-  const targetWeekId =
-    isOpenWeek
-      ? state.dashboard.open_week.id
-      : state.sheetPeriod.startsWith("week:")
-      ? Number(state.sheetPeriod.split(":")[1])
-      : state.dashboard.open_week.id;
+  const targetWeekId = isOpenWeek
+    ? state.dashboard.open_week.id
+    : state.sheetPeriod.startsWith("week:")
+    ? Number(state.sheetPeriod.split(":")[1])
+    : state.dashboard.open_week.id;
 
-  const html = platformsToShow
+  const isSinglePlatform = state.selectedPlatformTab !== "all";
+
+  const sections = platformsToShow
     .map((platform) => {
       const rows = state.sales.filter((s) => s.platform_id === platform.id);
+      if (!isSinglePlatform && !state.showEmptyPlatforms && rows.length === 0) {
+        return "";
+      }
       return buildPlatformSectionHTML(platform, rows, {
-        allowQuickAdd: isOpenWeek || state.sheetPeriod.startsWith("week:"),
+        allowQuickAdd: isSinglePlatform && (isOpenWeek || state.sheetPeriod.startsWith("week:")),
         targetWeekId,
       });
     })
-    .join("");
+    .filter(Boolean);
 
-  container.innerHTML = html || `<div class="panel-card">No hay plataformas activas.</div>`;
+  if (sections.length === 0) {
+    container.innerHTML = `
+      <div class="empty-sheet-card">
+        <strong>Sin cuentas registradas en esta vista</strong>
+        <p class="muted" style="margin-top:6px;">
+          Agrega una cuenta usando la barra superior o activa <strong>"Mostrar plataformas vacías"</strong> si prefieres ver las 14 secciones abiertas.
+        </p>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = sections.join("");
 }
 
 function renderHistoricalWithClosings(container, platformsToShow) {
@@ -265,33 +307,34 @@ function renderHistoricalWithClosings(container, platformsToShow) {
       week.status === "closed"
         ? `<div class="week-divider-banner">
             <div>
-              <strong>══ CIERRE: ${esc(week.label)} ══</strong>
-              <span> (${esc(week.start_date)} al ${esc(week.end_date || "-")})</span>
+              <strong>CIERRE · ${esc(week.label)}</strong>
+              <span class="muted"> (${esc(week.start_date)} al ${esc(week.end_date || "-")})</span>
               ${week.note ? ` · <em>${esc(week.note)}</em>` : ""}
             </div>
             <div>
-              <strong>${week.total_accounts} cuentas</strong> · Total: <strong>${fmtMoney(week.total_profit)}</strong> · ${esc(s.owner_name)} 50%: <strong>${fmtMoney(week.owner_share)}</strong> · ${esc(s.partner_name)} 50%: <strong>${fmtMoney(week.partner_share)}</strong>
+              <strong>${week.total_accounts} cuentas</strong> · Total: <strong>${fmtMoney(week.total_profit)}</strong> · ${esc(s.owner_name)}: <strong>${fmtMoney(week.owner_share)}</strong> · ${esc(s.partner_name)}: <strong>${fmtMoney(week.partner_share)}</strong>
             </div>
           </div>`
-        : `<div class="week-divider-banner" style="background:#eff6ff;border-color:#93c5fd;border-left-color:#2563eb;color:#1e3a8a;">
-            <div><strong>● SEMANA ACTUAL ABIERTA: ${esc(week.label)}</strong> (desde ${esc(week.start_date)})</div>
-            <div><strong>${week.total_accounts} cuentas</strong> · Total parcial: <strong>${fmtMoney(week.total_profit)}</strong></div>
+        : `<div class="week-divider-banner" style="border-left-color: var(--accent);">
+            <div><strong>Semana Abierta · ${esc(week.label)}</strong> <span class="muted">(desde ${esc(week.start_date)})</span></div>
+            <div><strong>${week.total_accounts} cuentas</strong> · Parcial: <strong>${fmtMoney(week.total_profit)}</strong></div>
           </div>`;
 
     const sections = platformsToShow
       .map((platform) => {
         const rows = weekSales.filter((row) => row.platform_id === platform.id);
-        if (rows.length === 0 && week.status === "closed") return "";
+        if (rows.length === 0) return "";
         return buildPlatformSectionHTML(platform, rows, {
-          allowQuickAdd: week.status === "open",
+          allowQuickAdd: false,
           targetWeekId: week.id,
         });
       })
+      .filter(Boolean)
       .join("");
 
-    return `<div class="week-history-block" style="display:flex;flex-direction:column;gap:10px;">
+    return `<div style="display:flex;flex-direction:column;gap:10px;">
       ${closedBanner}
-      ${sections || '<div class="panel-card muted">Sin ventas registradas en esta semana.</div>'}
+      ${sections || '<div class="empty-sheet-card">Sin ventas registradas en esta semana.</div>'}
     </div>`;
   });
 
@@ -314,7 +357,7 @@ function buildPlatformSectionHTML(platform, rows, { allowQuickAdd, targetWeekId 
         <td><input class="cell-input" type="text" list="buyerSuggestions" data-field="buyer_name" value="${esc(r.buyer_name)}" placeholder="Nombre de cliente" /></td>
         <td>
           <select class="cell-select" data-field="buyer_type">
-            <option value="cliente" ${r.buyer_type === "cliente" ? "selected" : ""}>Cliente Final</option>
+            <option value="cliente" ${r.buyer_type === "cliente" ? "selected" : ""}>Cliente</option>
             <option value="revendedor" ${r.buyer_type === "revendedor" ? "selected" : ""}>Revendedor</option>
           </select>
         </td>
@@ -325,7 +368,7 @@ function buildPlatformSectionHTML(platform, rows, { allowQuickAdd, targetWeekId 
           </select>
         </td>
         <td><input class="cell-input cell-profit" type="number" step="0.01" data-field="profit" value="${Number(r.profit || 0).toFixed(2)}" /></td>
-        <td><input class="cell-input" type="text" data-field="notes" value="${esc(r.notes)}" placeholder="Perfil / nota" /></td>
+        <td><input class="cell-input" type="text" data-field="notes" value="${esc(r.notes)}" placeholder="Nota" /></td>
         <td class="cell-actions">
           <button class="icon-btn" data-delete-sale="${r.id}" title="Eliminar fila">✕</button>
         </td>
@@ -338,11 +381,11 @@ function buildPlatformSectionHTML(platform, rows, { allowQuickAdd, targetWeekId 
       <tr class="quick-add-row" data-quick-platform="${platform.id}" data-quick-week="${targetWeekId}">
         <td class="row-num">+</td>
         <td><input class="cell-input" type="date" data-qfield="sale_date" value="${todayISO()}" /></td>
-        <td><input class="cell-input" type="text" data-qfield="email" placeholder="Correo o escribe CIERRE..." /></td>
-        <td><input class="cell-input" type="text" list="buyerSuggestions" data-qfield="buyer_name" placeholder="Persona que compró" /></td>
+        <td><input class="cell-input" type="text" data-qfield="email" placeholder="Correo o CIERRE..." /></td>
+        <td><input class="cell-input" type="text" list="buyerSuggestions" data-qfield="buyer_name" placeholder="Persona" /></td>
         <td>
           <select class="cell-select" data-qfield="buyer_type">
-            <option value="cliente">Cliente Final</option>
+            <option value="cliente">Cliente</option>
             <option value="revendedor">Revendedor</option>
           </select>
         </td>
@@ -353,40 +396,40 @@ function buildPlatformSectionHTML(platform, rows, { allowQuickAdd, targetWeekId 
           </select>
         </td>
         <td><input class="cell-input cell-profit" type="number" step="0.01" data-qfield="profit" placeholder="0.00" /></td>
-        <td><input class="cell-input" type="text" data-qfield="notes" placeholder="Opcional (Enter guarda)" /></td>
+        <td><input class="cell-input" type="text" data-qfield="notes" placeholder="Opcional" /></td>
         <td class="cell-actions">
-          <button class="btn-quick-add" data-save-quick="${platform.id}">Guardar</button>
+          <button class="btn-quick-add" data-save-quick="${platform.id}">+</button>
         </td>
       </tr>`
     : "";
 
   return `
     <section class="platform-section">
-      <div class="section-header" style="border-left-color: ${esc(platform.color)}">
+      <div class="section-header">
         <div class="section-title-wrap">
-          <span class="platform-dot" style="background:${esc(platform.color)}"></span>
+          <span class="section-accent" style="background:${esc(platform.color)}"></span>
           <h3 class="section-title">${esc(platform.name)}</h3>
           <span class="badge-soft">${rows.length} ${rows.length === 1 ? "cuenta" : "cuentas"}</span>
         </div>
         <div class="section-stats">
-          <span>Renovaciones: <strong>${renewals}</strong></span>
+          <span>Renov: <strong>${renewals}</strong></span>
           <span>Total: <strong>${fmtMoney(totalProfit)}</strong></span>
-          <span>${esc(s.owner_name)} 50%: <strong>${fmtMoney(half)}</strong></span>
-          <span>${esc(s.partner_name)} 50%: <strong>${fmtMoney(half)}</strong></span>
+          <span>${esc(s.owner_name)}: <strong>${fmtMoney(half)}</strong></span>
+          <span>${esc(s.partner_name)}: <strong>${fmtMoney(half)}</strong></span>
         </div>
       </div>
       <div class="excel-table-wrap">
         <table class="excel-table">
           <colgroup>
-            <col style="width: 42px" />
+            <col style="width: 40px" />
             <col style="width: 128px" />
             <col style="width: 215px" />
             <col style="width: 185px" />
-            <col style="width: 125px" />
-            <col style="width: 120px" />
-            <col style="width: 105px" />
-            <col style="width: 165px" />
-            <col style="width: 78px" />
+            <col style="width: 118px" />
+            <col style="width: 118px" />
+            <col style="width: 100px" />
+            <col style="width: 155px" />
+            <col style="width: 56px" />
           </colgroup>
           <thead>
             <tr>
@@ -396,13 +439,13 @@ function buildPlatformSectionHTML(platform, rows, { allowQuickAdd, targetWeekId 
               <th>Persona</th>
               <th>Tipo</th>
               <th>Operación</th>
-              <th>Ganancia</th>
+              <th style="text-align:right">Ganancia</th>
               <th>Notas</th>
-              <th>Acción</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
-            ${rowsHtml || (!allowQuickAdd ? '<tr><td colspan="9" style="padding:12px;color:#64748b;text-align:center;">Sin registros en esta sección</td></tr>' : "")}
+            ${rowsHtml || (!allowQuickAdd ? '<tr><td colspan="9" style="padding:14px;color:#6b7280;text-align:center;">Sin registros en esta sección</td></tr>' : "")}
             ${quickAddHtml}
           </tbody>
         </table>
@@ -419,7 +462,7 @@ function renderDashboard() {
   const ws = d.week_summary;
 
   $("#dashMonthAccounts").textContent = `${ms.total_accounts} cuentas`;
-  $("#dashMonthGoalSub").textContent = `Meta mensual: ${ms.monthly_goal_accounts} · Meta semanal sugerida: ${ms.suggested_weekly_goal}/sem`;
+  $("#dashMonthGoalSub").textContent = `Meta mensual: ${ms.monthly_goal_accounts} · Sugerido: ${ms.suggested_weekly_goal}/sem`;
   $("#dashMonthProfit").textContent = fmtMoney(ms.total_profit);
   const avg = ms.total_accounts ? ms.total_profit / ms.total_accounts : 0;
   $("#dashMonthAvg").textContent = `Promedio por cuenta: ${fmtMoney(avg)}`;
@@ -442,11 +485,10 @@ function renderDashboard() {
 
   $("#dashWeekSold").textContent = `${ws.total_accounts} cuentas`;
   $("#dashWeekGoalTarget").textContent = `${ws.weekly_goal_accounts} cuentas`;
-  $("#dashWeekRemaining").textContent = ws.accounts_remaining > 0 ? `${ws.accounts_remaining} cuentas` : "¡Cumplida!";
+  $("#dashWeekRemaining").textContent = ws.accounts_remaining > 0 ? `${ws.accounts_remaining}` : "Cumplida";
   $("#dashWeekGoalBar").style.width = `${Math.min(100, ws.goal_progress_pct)}%`;
-  $("#dashWeekSplitNote").textContent = `Ganancia semanal actual: ${fmtMoney(ws.total_profit)} (${s.owner_name}: ${fmtMoney(ws.owner_share)} | ${s.partner_name}: ${fmtMoney(ws.partner_share)})`;
+  $("#dashWeekSplitNote").textContent = `Ganancia semanal: ${fmtMoney(ws.total_profit)} (${s.owner_name}: ${fmtMoney(ws.owner_share)} · ${s.partner_name}: ${fmtMoney(ws.partner_share)})`;
 
-  // Platforms month breakdown
   const maxAccounts = Math.max(1, ...d.platforms_month.map((p) => p.accounts_count));
   $("#dashPlatformsList").innerHTML = d.platforms_month
     .map((p) => {
@@ -465,7 +507,6 @@ function renderDashboard() {
     })
     .join("");
 
-  // Monthly history table
   $("#dashMonthlyHistoryBody").innerHTML =
     d.monthly_history
       .map(
@@ -500,7 +541,7 @@ function renderPeopleView() {
   } else {
     clients = d.top_clients_all;
     resellers = d.top_resellers_all;
-    scopeLabel = "Histórico Total";
+    scopeLabel = "Histórico";
   }
 
   $("#topClientsScopeBadge").textContent = scopeLabel;
@@ -509,7 +550,7 @@ function renderPeopleView() {
   if (clients.length > 0) {
     const top = clients[0];
     $("#topClientsWinner").style.display = "block";
-    $("#topClientsWinner").innerHTML = `<strong>Cliente #1 (${esc(scopeLabel)}):</strong> ${esc(top.buyer_name)} con <strong>${top.accounts_count} cuentas</strong> (${top.renewals_count} renovaciones · ${fmtMoney(top.total_profit)} de ganancia)`;
+    $("#topClientsWinner").innerHTML = `<strong>Cliente #1 (${esc(scopeLabel)}):</strong> ${esc(top.buyer_name)} · <strong>${top.accounts_count} cuentas</strong> (${top.renewals_count} renov. · ${fmtMoney(top.total_profit)})`;
   } else {
     $("#topClientsWinner").style.display = "none";
   }
@@ -517,7 +558,7 @@ function renderPeopleView() {
   if (resellers.length > 0) {
     const topR = resellers[0];
     $("#topResellersWinner").style.display = "block";
-    $("#topResellersWinner").innerHTML = `<strong>Revendedor #1 (${esc(scopeLabel)}):</strong> ${esc(topR.buyer_name)} con <strong>${topR.accounts_count} cuentas</strong> (${fmtMoney(topR.total_profit)} de ganancia)`;
+    $("#topResellersWinner").innerHTML = `<strong>Revendedor #1 (${esc(scopeLabel)}):</strong> ${esc(topR.buyer_name)} · <strong>${topR.accounts_count} cuentas</strong> (${fmtMoney(topR.total_profit)})`;
   } else {
     $("#topResellersWinner").style.display = "none";
   }
@@ -566,7 +607,7 @@ function renderWeeksView() {
         <article class="week-card ${isOpen ? "is-open" : ""}">
           <div class="week-card-head">
             <div>
-              <h3 style="margin:0;font-size:16px;">${esc(w.label)}</h3>
+              <h3 style="margin:0;font-size:15.5px;">${esc(w.label)}</h3>
               <p class="muted" style="font-size:12px;">
                 Inicio: ${esc(w.start_date)} ${w.end_date ? `· Cierre: ${esc(w.end_date)}` : "· En curso"}
               </p>
@@ -577,7 +618,7 @@ function renderWeeksView() {
           </div>
 
           <div class="week-metrics">
-            <div><span>Cuentas vendidas</span><strong>${w.total_accounts} ${metGoal ? "✅" : ""}</strong></div>
+            <div><span>Cuentas vendidas</span><strong>${w.total_accounts} ${metGoal ? "✓" : ""}</strong></div>
             <div><span>Renovaciones</span><strong>${w.renewals_count}</strong></div>
             <div><span>Ganancia Total</span><strong>${fmtMoney(w.total_profit)}</strong></div>
             <div><span>Reparto 50 / 50</span><strong>${fmtMoney(w.owner_share)} c/u</strong></div>
@@ -613,7 +654,6 @@ function openCloseWeekModal() {
   const d = state.dashboard;
   if (!d) return;
   const ws = d.week_summary;
-  const s = d.settings;
 
   $("#closeWeekDate").value = todayISO();
   $("#closeWeekNote").value = "";
@@ -647,7 +687,7 @@ async function renderSettingsPlatforms() {
   $("#settingsPlatformsList").innerHTML = res.platforms
     .map(
       (p) => `
-      <span class="platform-chip" style="opacity:${p.active ? 1 : 0.5}">
+      <span class="platform-chip" style="opacity:${p.active ? 1 : 0.45}">
         <span class="platform-dot" style="background:${esc(p.color)}"></span>
         ${esc(p.name)}
         <button data-toggle-platform="${p.id}" data-next-active="${p.active ? 0 : 1}" title="${p.active ? "Ocultar sección" : "Reactivar sección"}">
@@ -666,7 +706,7 @@ async function openBuyerDetailModal(buyerName) {
 
   $("#buyerDetailTitle").textContent = `Historial de ${buyerName}`;
   $("#buyerDetailStats").innerHTML = `
-    <div class="summary-box"><span>Total cuentas compradas</span><strong>${rows.length}</strong></div>
+    <div class="summary-box"><span>Total cuentas</span><strong>${rows.length}</strong></div>
     <div class="summary-box"><span>Renovaciones / Nuevas</span><strong>${renewals} / ${rows.length - renewals}</strong></div>
     <div class="summary-box"><span>Ganancia generada</span><strong>${fmtMoney(totalProfit)}</strong></div>
     <div class="summary-box"><span>Tipo</span><strong>${rows[0]?.buyer_type === "revendedor" ? "Revendedor" : "Cliente Final"}</strong></div>
@@ -697,7 +737,6 @@ async function submitQuickAdd(tr) {
   const email = getVal("email").trim();
   const buyerName = getVal("buyer_name").trim();
 
-  // Excel-like habit: typing "CIERRE" triggers weekly closing!
   if (email.toUpperCase() === "CIERRE" || buyerName.toUpperCase() === "CIERRE") {
     tr.querySelector('[data-qfield="email"]').value = "";
     tr.querySelector('[data-qfield="buyer_name"]').value = "";
@@ -740,7 +779,64 @@ function setupEventListeners() {
     });
   });
 
-  // Period / Month / Search
+  // Global Quick Entry Form
+  $("#qbBuyer").addEventListener("change", (e) => {
+    const val = e.target.value.trim().toLowerCase();
+    const match = (state.dashboard?.known_buyers || []).find((b) => b.name.toLowerCase() === val);
+    if (match) {
+      $("#qbBuyerType").value = match.buyer_type;
+    }
+  });
+
+  $("#globalQuickAddForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("#qbEmail").value.trim();
+    const buyer = $("#qbBuyer").value.trim();
+
+    if (email.toUpperCase() === "CIERRE" || buyer.toUpperCase() === "CIERRE") {
+      $("#qbEmail").value = "";
+      $("#qbBuyer").value = "";
+      openCloseWeekModal();
+      return;
+    }
+
+    const profitRaw = $("#qbProfit").value;
+    if (!email && !buyer && !profitRaw) {
+      showToast("Escribe al menos el correo, cliente o ganancia.", "error");
+      return;
+    }
+
+    const targetWeekId = state.sheetPeriod.startsWith("week:")
+      ? Number(state.sheetPeriod.split(":")[1])
+      : state.dashboard.open_week.id;
+
+    try {
+      await api("/api/sales", {
+        method: "POST",
+        body: JSON.stringify({
+          week_id: targetWeekId,
+          platform_id: Number($("#qbPlatform").value),
+          sale_date: $("#qbDate").value || todayISO(),
+          email,
+          buyer_name: buyer,
+          buyer_type: $("#qbBuyerType").value,
+          sale_type: $("#qbSaleType").value,
+          profit: profitRaw || 0,
+          notes: $("#qbNotes").value,
+        }),
+      });
+      $("#qbEmail").value = "";
+      $("#qbBuyer").value = "";
+      $("#qbProfit").value = "";
+      $("#qbNotes").value = "";
+      showToast("Venta guardada", "success");
+      await loadAll("#qbEmail");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Period / Month / Search / Empty Platforms toggle
   $("#sheetPeriodSelect").addEventListener("change", (e) => {
     state.sheetPeriod = e.target.value;
     loadAll();
@@ -754,6 +850,12 @@ function setupEventListeners() {
   $("#dashMonthSelect").addEventListener("change", (e) => {
     state.selectedMonth = e.target.value;
     loadAll();
+  });
+
+  $("#toggleShowEmptyPlatforms").addEventListener("change", (e) => {
+    state.showEmptyPlatforms = e.target.checked;
+    renderPlatformTabs();
+    renderSheetSections();
   });
 
   let searchTimer = null;
@@ -773,11 +875,12 @@ function setupEventListeners() {
     const btn = e.target.closest("[data-ptab]");
     if (!btn) return;
     state.selectedPlatformTab = btn.dataset.ptab;
+    renderQuickBar();
     renderPlatformTabs();
     renderSheetSections();
   });
 
-  // Sheet inline edits, quick-add & delete (event delegation)
+  // Sheet inline edits, quick-add & delete
   const sheetContainer = $("#sheetSectionsContainer");
 
   sheetContainer.addEventListener("change", async (e) => {
@@ -799,7 +902,6 @@ function setupEventListeners() {
       return;
     }
 
-    // Auto-select buyer_type when picking a known buyer in quick-add
     const quickTr = e.target.closest("tr[data-quick-platform]");
     if (quickTr && e.target.dataset.qfield === "buyer_name") {
       const val = e.target.value.trim().toLowerCase();
@@ -862,7 +964,7 @@ function setupEventListeners() {
       });
       $("#modalCloseWeek").style.display = "none";
       state.sheetPeriod = "open";
-      showToast(`Cierre completado. Iniciada ${res.new_week.label}`, "success");
+      showToast(`Cierre completado · ${res.new_week.label}`, "success");
       await loadAll();
     } catch (err) {
       showToast(err.message, "error");
@@ -1163,7 +1265,7 @@ async function bootApp() {
       return;
     }
   } catch {
-    // Fallback to normal boot if auth status endpoint isn't present
+    // Fallback
   }
   await loadAll();
 }
